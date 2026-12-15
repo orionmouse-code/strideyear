@@ -11,8 +11,8 @@ FROM base AS builder
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
-# Provide a dummy SQLite URL during build if none is supplied
-ARG DATABASE_URL="file:./dev.db"
+# Provide a dummy Postgres URL during build if none is supplied
+ARG DATABASE_URL="postgresql://build:build@localhost:5432/strideyear"
 ENV DATABASE_URL=${DATABASE_URL}
 RUN npx prisma generate && npm run build
 

@@ -17,46 +17,46 @@ Friends join via a shared invite link and group passcode (no accounts required),
   - Side-by-side Head-to-Head friend comparator
 - **Light & dark mode** + **Miles / Kilometers** toggle + **CSV export**.
 
-## Quick Start (Local Development)
+## Deploy to Vercel + Neon / Supabase (Recommended)
 
+This repo is pre-configured for **PostgreSQL** (`prisma/schema.prisma`) and includes [`vercel.json`](./vercel.json), which automatically generates Prisma Client and syncs your database tables on every deploy.
+
+1. Import this GitHub repository into [Vercel](https://vercel.com/new).
+2. Add a free **Neon** or **Supabase** PostgreSQL database (via Vercel's **Storage** tab or directly in Neon/Supabase) to get your `DATABASE_URL`.
+3. In Vercel → **Project Settings → Environment Variables**, set:
+   - `DATABASE_URL`: your PostgreSQL connection string (e.g. `postgresql://...`)
+   - `SESSION_SECRET`: any random 32+ character string (e.g. from `openssl rand -hex 32`)
+4. Click **Deploy** — Vercel builds the app and automatically creates the PostgreSQL tables.
+5. Open your live site, create your group, click **Share Link**, and text the link + passcode to your friends!
+
+## Local Development
+
+### With PostgreSQL (default)
 ```bash
 npm install
-cp .env.example .env
+cp .env.example .env   # set DATABASE_URL to your Postgres instance
 npm run db:push
-npm run db:seed   # optional: seeds demo group /g/demo-crew (passcode: steps2026)
+npm run db:seed        # optional: seeds /g/demo-crew (passcode: steps2026)
 npm run dev
 ```
 
-Open `http://localhost:3000`.
+### With local SQLite (no Postgres needed)
+```bash
+cp prisma/schema.sqlite.prisma prisma/schema.prisma
+echo 'DATABASE_URL="file:./dev.db"' > .env
+npm run db:push && npm run db:seed && npm run dev
+```
 
-## Deployment
+## Deploy with Docker / Railway / Fly.io / Render
 
-### Option A: Vercel + Neon / Supabase (PostgreSQL)
-
-1. Switch Prisma to PostgreSQL:
-   ```bash
-   npm run db:use-postgres
-   ```
-2. Provision a PostgreSQL database (Neon, Supabase, or Vercel Postgres) and copy its connection string.
-3. Push the schema once from your machine (or add `npx prisma db push` to your deploy build command):
-   ```bash
-   DATABASE_URL="postgresql://..." npx prisma db push
-   ```
-4. Deploy to Vercel and set these Environment Variables:
-   - `DATABASE_URL`: your PostgreSQL connection string
-   - `SESSION_SECRET`: a random 32+ character string (`openssl rand -hex 32`)
-
-### Option B: Docker / Railway / Fly.io / Render
-
-The included `Dockerfile` builds a standalone Next.js image and automatically runs `prisma db push` on startup.
+The included `Dockerfile` builds a standalone Next.js image and runs `prisma db push` automatically on startup.
 
 ```bash
 docker build -t strideyear .
 docker run -p 3000:3000 \
-  -e DATABASE_URL="file:/data/strideyear.db" \
+  -e DATABASE_URL="postgresql://user:pass@host:5432/strideyear?sslmode=require" \
   -e SESSION_SECRET="$(openssl rand -hex 32)" \
-  -v strideyear_data:/data \
   strideyear
 ```
 
-For Railway/Render/Fly.io with PostgreSQL, run `npm run db:use-postgres` before building and set `DATABASE_URL` to your Postgres URL instead of a SQLite file path. Health check endpoint: `GET /api/health`.
+Health check endpoint: `GET /api/health`.
