@@ -56,6 +56,28 @@ export interface MemberDTO {
   entries: StepEntryDTO[];
 }
 
+export type EditLogAction =
+  | "step_set"
+  | "step_clear"
+  | "member_add"
+  | "member_update"
+  | "member_remove"
+  | "group_update";
+
+export interface EditLogDTO {
+  id: string;
+  action: EditLogAction;
+  memberId: string | null;
+  targetName: string;
+  year: number | null;
+  month: number | null;
+  previousValue: number | null;
+  newValue: number | null;
+  summary: string;
+  actorLabel: string | null;
+  createdAt: string;
+}
+
 export interface GroupDTO {
   id: string;
   slug: string;
@@ -63,6 +85,7 @@ export interface GroupDTO {
   yearlyGoal: number;
   unit: DistanceUnit;
   members: MemberDTO[];
+  editLogs: EditLogDTO[];
 }
 
 export interface LoggedMonth {

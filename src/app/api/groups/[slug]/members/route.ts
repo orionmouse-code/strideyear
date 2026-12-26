@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { isGroupUnlocked } from "@/lib/auth";
 import { loadGroupDTOBySlug } from "@/lib/group-loader";
+import { extractActorLabel, recordEditLog } from "@/lib/audit";
 
 const addMemberSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(28),
@@ -42,15 +43,18 @@ export async function POST(
     );
   }
 
+  let createdMemberId: string;
   try {
-    await prisma.member.create({
+    const created = await prisma.member.create({
       data: {
         groupId: group.id,
         name: parsed.data.name,
         yearlyGoal: parsed.data.yearlyGoal ?? null,
         colorIndex: parsed.data.colorIndex ?? group._count.members % 6,
       },
+      select: { id: true },
     });
+    createdMemberId = created.id;
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code;
     if (code === "P2002") {
@@ -61,6 +65,15 @@ export async function POST(
     }
     throw err;
   }
+
+  await recordEditLog({
+    groupId: group.id,
+    action: "member_add",
+    memberId: createdMemberId,
+    targetName: parsed.data.name,
+    summary: `Added friend "${parsed.data.name}" to the group`,
+    actorLabel: extractActorLabel(req),
+  });
 
   const full = await loadGroupDTOBySlug(group.slug);
   return NextResponse.json({ group: full }, { status: 201 });

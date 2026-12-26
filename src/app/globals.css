@@ -744,3 +744,41 @@ textarea {
 .h2h-bar-track.from-right {
   justify-content: flex-end;
 }
+
+/* Edit History Badges */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  border: 1px solid var(--border);
+  background-color: var(--surface-subtle);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.badge-steps {
+  background-color: var(--primary-soft);
+  color: var(--primary);
+  border-color: transparent;
+}
+
+.badge-clear {
+  background-color: var(--danger-soft);
+  color: var(--danger);
+  border-color: transparent;
+}
+
+.badge-member {
+  background-color: var(--surface-subtle);
+  color: var(--fg);
+}
+
+.badge-settings {
+  background-color: var(--surface-subtle);
+  color: var(--muted);
+}
+

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { isGroupUnlocked } from "@/lib/auth";
 import { loadGroupDTOBySlug } from "@/lib/group-loader";
+import { extractActorLabel, recordEditLog } from "@/lib/audit";
+import { fmtCompact } from "@/lib/analytics";
 
 const patchMemberSchema = z.object({
   name: z.string().trim().min(1).max(28).optional(),
@@ -69,12 +71,36 @@ export async function PATCH(
     throw err;
   }
 
+  const changes: string[] = [];
+  if (parsed.data.name !== undefined && parsed.data.name !== existing.name) {
+    changes.push(`Renamed "${existing.name}" → "${parsed.data.name}"`);
+  }
+  if (parsed.data.yearlyGoal !== undefined && parsed.data.yearlyGoal !== existing.yearlyGoal) {
+    const target = parsed.data.name ?? existing.name;
+    changes.push(
+      parsed.data.yearlyGoal
+        ? `Set ${target}'s yearly goal to ${fmtCompact(parsed.data.yearlyGoal)}`
+        : `Reset ${target}'s goal to group default`
+    );
+  }
+
+  if (changes.length > 0) {
+    await recordEditLog({
+      groupId: group.id,
+      action: "member_update",
+      memberId: existing.id,
+      targetName: parsed.data.name ?? existing.name,
+      summary: changes.join(" · "),
+      actorLabel: extractActorLabel(req),
+    });
+  }
+
   const full = await loadGroupDTOBySlug(group.slug);
   return NextResponse.json({ group: full });
 }
 
 export async function DELETE(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ slug: string; memberId: string }> }
 ) {
   const { slug, memberId } = await context.params;
@@ -92,12 +118,27 @@ export async function DELETE(
 
   const existing = await prisma.member.findFirst({
     where: { id: memberId, groupId: group.id },
+    include: { _count: { select: { entries: true } } },
   });
   if (!existing) {
     return NextResponse.json({ error: "Member not found" }, { status: 404 });
   }
 
   await prisma.member.delete({ where: { id: existing.id } });
+
+  const entryNote =
+    existing._count.entries > 0
+      ? ` (${existing._count.entries} logged month${existing._count.entries === 1 ? "" : "s"})`
+      : "";
+  await recordEditLog({
+    groupId: group.id,
+    action: "member_remove",
+    memberId: null,
+    targetName: existing.name,
+    summary: `Removed friend "${existing.name}"${entryNote}`,
+    actorLabel: extractActorLabel(req),
+  });
+
   const full = await loadGroupDTOBySlug(group.slug);
   return NextResponse.json({ group: full });
 }

@@ -3,12 +3,15 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { isGroupUnlocked } from "@/lib/auth";
 import { loadGroupDTOBySlug } from "@/lib/group-loader";
+import { extractActorLabel, recordEditLog } from "@/lib/audit";
+import { MONTHS, fmtNum } from "@/lib/analytics";
 
 const upsertStepSchema = z.object({
   memberId: z.string().min(1),
   year: z.number().int().min(2000).max(2100),
   month: z.number().int().min(0).max(11),
   steps: z.number().int().min(0).max(50_000_000).nullable(),
+  isRevert: z.boolean().optional(),
 });
 
 export async function PUT(
@@ -43,15 +46,21 @@ export async function PUT(
     );
   }
 
-  const { memberId, year, month, steps } = parsed.data;
+  const { memberId, year, month, steps, isRevert } = parsed.data;
   const member = await prisma.member.findFirst({
     where: { id: memberId, groupId: group.id },
-    select: { id: true },
+    select: { id: true, name: true },
   });
 
   if (!member) {
     return NextResponse.json({ error: "Member not found in this group" }, { status: 404 });
   }
+
+  const existing = await prisma.stepEntry.findUnique({
+    where: { memberId_year_month: { memberId, year, month } },
+    select: { steps: true },
+  });
+  const previousValue = existing?.steps ?? null;
 
   if (steps === null) {
     await prisma.stepEntry.deleteMany({
@@ -64,6 +73,32 @@ export async function PUT(
       },
       create: { memberId, year, month, steps },
       update: { steps },
+    });
+  }
+
+  if (previousValue !== steps) {
+    const monthLabel = `${MONTHS[month]} ${year}`;
+    const prefix = isRevert ? "Reverted " : "";
+    let summary: string;
+    if (steps === null) {
+      summary = `${prefix}Cleared ${member.name} · ${monthLabel} (was ${fmtNum(previousValue)})`;
+    } else if (previousValue === null) {
+      summary = `${prefix}Logged ${member.name} · ${monthLabel}: ${fmtNum(steps)}`;
+    } else {
+      summary = `${prefix}Updated ${member.name} · ${monthLabel}: ${fmtNum(previousValue)} → ${fmtNum(steps)}`;
+    }
+
+    await recordEditLog({
+      groupId: group.id,
+      action: steps === null ? "step_clear" : "step_set",
+      memberId: member.id,
+      targetName: member.name,
+      year,
+      month,
+      previousValue,
+      newValue: steps,
+      summary,
+      actorLabel: extractActorLabel(req),
     });
   }
 

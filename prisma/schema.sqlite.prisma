@@ -8,15 +8,16 @@ datasource db {
 }
 
 model Group {
-  id           String   @id @default(cuid())
-  slug         String   @unique
+  id           String    @id @default(cuid())
+  slug         String    @unique
   name         String
   passcodeHash String
-  yearlyGoal   Int      @default(3200000)
-  unit         String   @default("mi")
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  yearlyGoal   Int       @default(3200000)
+  unit         String    @default("mi")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
   members      Member[]
+  editLogs     EditLog[]
 }
 
 model Member {
@@ -44,4 +45,22 @@ model StepEntry {
 
   @@unique([memberId, year, month])
   @@index([memberId, year])
+}
+
+model EditLog {
+  id            String   @id @default(cuid())
+  groupId       String
+  group         Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  action        String
+  memberId      String?
+  targetName    String
+  year          Int?
+  month         Int?
+  previousValue Int?
+  newValue      Int?
+  summary       String
+  actorLabel    String?
+  createdAt     DateTime @default(now())
+
+  @@index([groupId, createdAt])
 }

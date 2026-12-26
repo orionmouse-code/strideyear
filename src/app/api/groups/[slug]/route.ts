@@ -3,6 +3,8 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { hashPasscode, isGroupUnlocked } from "@/lib/auth";
 import { loadGroupDTOBySlug } from "@/lib/group-loader";
+import { extractActorLabel, recordEditLog } from "@/lib/audit";
+import { fmtCompact } from "@/lib/analytics";
 
 const patchGroupSchema = z.object({
   name: z.string().trim().min(2).max(48).optional(),
@@ -46,7 +48,7 @@ export async function PATCH(
   const { slug } = await context.params;
   const group = await prisma.group.findUnique({
     where: { slug: slug.toLowerCase() },
-    select: { id: true, slug: true },
+    select: { id: true, slug: true, name: true, yearlyGoal: true, unit: true },
   });
 
   if (!group) {
@@ -79,17 +81,40 @@ export async function PATCH(
     passcodeHash?: string;
   } = {};
 
-  if (parsed.data.name !== undefined) updateData.name = parsed.data.name;
-  if (parsed.data.yearlyGoal !== undefined) updateData.yearlyGoal = parsed.data.yearlyGoal;
-  if (parsed.data.unit !== undefined) updateData.unit = parsed.data.unit;
+  const changes: string[] = [];
+  if (parsed.data.name !== undefined && parsed.data.name !== group.name) {
+    updateData.name = parsed.data.name;
+    changes.push(`Renamed group to "${parsed.data.name}"`);
+  }
+  if (parsed.data.yearlyGoal !== undefined && parsed.data.yearlyGoal !== group.yearlyGoal) {
+    updateData.yearlyGoal = parsed.data.yearlyGoal;
+    changes.push(`Changed yearly goal: ${fmtCompact(group.yearlyGoal)} → ${fmtCompact(parsed.data.yearlyGoal)}`);
+  }
+  if (parsed.data.unit !== undefined && parsed.data.unit !== group.unit) {
+    updateData.unit = parsed.data.unit;
+    changes.push(`Switched distance unit to ${parsed.data.unit === "km" ? "kilometers" : "miles"}`);
+  }
   if (parsed.data.newPasscode !== undefined) {
     updateData.passcodeHash = hashPasscode(parsed.data.newPasscode);
+    changes.push("Updated group passcode");
   }
 
-  await prisma.group.update({
-    where: { id: group.id },
-    data: updateData,
-  });
+  if (Object.keys(updateData).length > 0) {
+    await prisma.group.update({
+      where: { id: group.id },
+      data: updateData,
+    });
+  }
+
+  if (changes.length > 0) {
+    await recordEditLog({
+      groupId: group.id,
+      action: "group_update",
+      targetName: parsed.data.name ?? group.name,
+      summary: changes.join(" · "),
+      actorLabel: extractActorLabel(req),
+    });
+  }
 
   const full = await loadGroupDTOBySlug(group.slug);
   return NextResponse.json({ group: full });

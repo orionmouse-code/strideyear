@@ -1,5 +1,5 @@
 import { prisma } from "./prisma";
-import type { DistanceUnit, GroupDTO } from "./analytics";
+import type { DistanceUnit, EditLogAction, GroupDTO } from "./analytics";
 
 export async function loadGroupDTOBySlug(slug: string): Promise<GroupDTO | null> {
   const group = await prisma.group.findUnique({
@@ -12,6 +12,10 @@ export async function loadGroupDTOBySlug(slug: string): Promise<GroupDTO | null>
             orderBy: [{ year: "asc" }, { month: "asc" }],
           },
         },
+      },
+      editLogs: {
+        orderBy: { createdAt: "desc" },
+        take: 100,
       },
     },
   });
@@ -34,6 +38,19 @@ export async function loadGroupDTOBySlug(slug: string): Promise<GroupDTO | null>
         month: e.month,
         steps: e.steps,
       })),
+    })),
+    editLogs: group.editLogs.map((log) => ({
+      id: log.id,
+      action: log.action as EditLogAction,
+      memberId: log.memberId,
+      targetName: log.targetName,
+      year: log.year,
+      month: log.month,
+      previousValue: log.previousValue,
+      newValue: log.newValue,
+      summary: log.summary,
+      actorLabel: log.actorLabel,
+      createdAt: log.createdAt.toISOString(),
     })),
   };
 }

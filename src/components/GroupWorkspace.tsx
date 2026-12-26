@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useMemo, useRef, FormEvent } from "react";
+import { useState, useMemo, useRef, useEffect, FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   type GroupDTO,
   type DistanceUnit,
+  type EditLogDTO,
   MONTHS,
   MONTHS_FULL,
   CHART_COLOR_VARS,
@@ -19,8 +20,9 @@ import {
 } from "@/lib/analytics";
 import { ThemeToggle } from "./ThemeToggle";
 import { TrendChart, Sparkline, type ChartMode } from "./TrendChart";
+import { EditHistoryPanel, RecentEditsCard } from "./EditHistoryPanel";
 
-type TabKey = "overview" | "log" | "analyses" | "settings";
+type TabKey = "overview" | "log" | "analyses" | "history" | "settings";
 
 interface GroupWorkspaceProps {
   initialGroup: GroupDTO;
@@ -35,6 +37,30 @@ export function GroupWorkspace({ initialGroup }: GroupWorkspaceProps) {
   const [showGoalLine, setShowGoalLine] = useState(true);
   const [showAvgLine, setShowAvgLine] = useState(true);
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
+
+  // Optional "Editing as" name persisted per group on this device
+  const [actorName, setActorName] = useState<string>("");
+  const [refreshingHistory, setRefreshingHistory] = useState<boolean>(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(`strideyear_actor_${initialGroup.slug}`);
+      if (saved) setActorName(saved);
+    } catch {
+      // ignore storage errors
+    }
+  }, [initialGroup.slug]);
+
+  function handleChangeActorName(nextName: string) {
+    setActorName(nextName);
+    try {
+      const key = `strideyear_actor_${group.slug}`;
+      if (nextName) localStorage.setItem(key, nextName);
+      else localStorage.removeItem(key);
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   // Quick log form
   const [qlMemberId, setQlMemberId] = useState<string>(initialGroup.members[0]?.id ?? "");
@@ -91,9 +117,15 @@ export function GroupWorkspace({ initialGroup }: GroupWorkspaceProps) {
   async function apiRequest(url: string, init: RequestInit): Promise<GroupDTO | null> {
     setSaving(true);
     try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (actorName.trim()) {
+        headers["x-stride-actor"] = actorName.trim();
+      }
       const res = await fetch(url, {
         ...init,
-        headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
+        headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
       });
       const json = await res.json();
       if (!res.ok) {
@@ -113,18 +145,55 @@ export function GroupWorkspace({ initialGroup }: GroupWorkspaceProps) {
     }
   }
 
-  async function saveStepEntry(memberId: string, month: number, steps: number | null) {
+  async function saveStepEntry(
+    memberId: string,
+    month: number,
+    steps: number | null,
+    targetYear = year,
+    isRevert = false
+  ) {
     const updated = await apiRequest(`/api/groups/${encodeURIComponent(group.slug)}/steps`, {
       method: "PUT",
-      body: JSON.stringify({ memberId, year, month, steps }),
+      body: JSON.stringify({ memberId, year: targetYear, month, steps, isRevert }),
     });
     if (updated) {
       const mName = updated.members.find((m) => m.id === memberId)?.name ?? "";
-      showToast(
-        steps === null
-          ? `Cleared ${MONTHS[month]} for ${mName}`
-          : `Saved ${fmtNum(steps)} steps for ${mName} (${MONTHS[month]})`
-      );
+      if (isRevert) {
+        showToast(
+          steps === null
+            ? `Reverted ${mName} (${MONTHS[month]} ${targetYear}) to empty`
+            : `Reverted ${mName} (${MONTHS[month]} ${targetYear}) to ${fmtNum(steps)}`
+        );
+      } else {
+        showToast(
+          steps === null
+            ? `Cleared ${MONTHS[month]} for ${mName}`
+            : `Saved ${fmtNum(steps)} steps for ${mName} (${MONTHS[month]})`
+        );
+      }
+    }
+  }
+
+  async function handleRevertStep(log: EditLogDTO) {
+    if (!log.memberId || log.year === null || log.month === null) return;
+    await saveStepEntry(log.memberId, log.month, log.previousValue, log.year, true);
+  }
+
+  async function handleRefreshHistory() {
+    setRefreshingHistory(true);
+    try {
+      const res = await fetch(`/api/groups/${encodeURIComponent(group.slug)}/history`);
+      const json = await res.json();
+      if (res.ok && json.group) {
+        setGroup(json.group);
+        showToast("History refreshed");
+      } else {
+        showToast(json.error || "Could not refresh history");
+      }
+    } catch {
+      showToast("Network error while refreshing");
+    } finally {
+      setRefreshingHistory(false);
     }
   }
 
@@ -426,6 +495,12 @@ export function GroupWorkspace({ initialGroup }: GroupWorkspaceProps) {
             ["overview", "Overview & Trends"],
             ["log", "Monthly Log"],
             ["analyses", "Quick Analyses"],
+            [
+              "history",
+              group.editLogs.length > 0
+                ? `Edit History (${group.editLogs.length})`
+                : "Edit History",
+            ],
             ["settings", "Friends & Settings"],
           ] as [TabKey, string][]
         ).map(([key, label]) => (
@@ -761,12 +836,33 @@ export function GroupWorkspace({ initialGroup }: GroupWorkspaceProps) {
         <section className="stack-lg">
           {/* Quick Single Entry */}
           <div className="card stack-md">
-            <div>
-              <h2 className="h2">Quick Log Monthly Steps</h2>
-              <p className="text-xs muted" style={{ margin: "2px 0 0" }}>
-                Enter exact numbers or shorthand like <span className="mono">285k</span> or{" "}
-                <span className="mono">310,500</span>. Saves directly to your shared database.
-              </p>
+            <div className="row-between">
+              <div>
+                <h2 className="h2">Quick Log Monthly Steps</h2>
+                <p className="text-xs muted" style={{ margin: "2px 0 0" }}>
+                  Enter exact numbers or shorthand like <span className="mono">285k</span> or{" "}
+                  <span className="mono">310,500</span>. Saves directly to your shared database.
+                </p>
+              </div>
+              {group.members.length > 0 && (
+                <label className="row text-xs muted" style={{ gap: 6 }}>
+                  <span>Editing as:</span>
+                  <select
+                    id="log-actor-select"
+                    className="select"
+                    style={{ width: "auto", padding: "5px 9px", fontSize: 12 }}
+                    value={actorName}
+                    onChange={(e) => handleChangeActorName(e.target.value)}
+                  >
+                    <option value="">Not set</option>
+                    {group.members.map((m) => (
+                      <option key={m.id} value={m.name}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
 
             <form id="form-quick-log" onSubmit={handleQuickLogSubmit} className="quick-log-grid">
@@ -1000,6 +1096,13 @@ export function GroupWorkspace({ initialGroup }: GroupWorkspaceProps) {
               </table>
             </div>
           </div>
+
+          <RecentEditsCard
+            group={group}
+            onRevertStep={handleRevertStep}
+            onOpenFullHistory={() => setActiveTab("history")}
+            saving={saving}
+          />
         </section>
       )}
 
@@ -1348,7 +1451,20 @@ export function GroupWorkspace({ initialGroup }: GroupWorkspaceProps) {
         </section>
       )}
 
-      {/* ==================== TAB 4: FRIENDS & SETTINGS ==================== */}
+      {/* ==================== TAB 4: EDIT HISTORY ==================== */}
+      {activeTab === "history" && (
+        <EditHistoryPanel
+          group={group}
+          actorName={actorName}
+          onChangeActorName={handleChangeActorName}
+          onRevertStep={handleRevertStep}
+          onRefresh={handleRefreshHistory}
+          refreshing={refreshingHistory}
+          saving={saving}
+        />
+      )}
+
+      {/* ==================== TAB 5: FRIENDS & SETTINGS ==================== */}
       {activeTab === "settings" && (
         <section className="grid-aside-main">
           <div className="stack-md">
